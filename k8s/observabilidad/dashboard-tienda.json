@@ -86,7 +86,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * sum(rate(tienda_http_peticiones_total{pista=\"canario\",ruta!~\"/metrics|/salud|/listo\"}[1m])) / sum(rate(tienda_http_peticiones_total{ruta!~\"/metrics|/salud|/listo\"}[1m]))",
+          "expr": "100 * (sum(rate(tienda_http_peticiones_total{pista=\"canario\",ruta!~\"/metrics|/salud|/listo\"}[1m])) or vector(0)) / sum(rate(tienda_http_peticiones_total{ruta!~\"/metrics|/salud|/listo\"}[1m]))",
           "legendFormat": "canario",
           "datasource": {
             "type": "prometheus",
@@ -172,7 +172,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * sum(rate(tienda_http_peticiones_total{codigo=~\"5..\",ruta!~\"/metrics|/salud|/listo\"}[1m])) / sum(rate(tienda_http_peticiones_total{ruta!~\"/metrics|/salud|/listo\"}[1m]))",
+          "expr": "100 * (sum(rate(tienda_http_peticiones_total{codigo=~\"5..\",ruta!~\"/metrics|/salud|/listo\"}[1m])) or vector(0)) / sum(rate(tienda_http_peticiones_total{ruta!~\"/metrics|/salud|/listo\"}[1m]))",
           "legendFormat": "5xx",
           "datasource": {
             "type": "prometheus",
@@ -264,7 +264,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (version) (rate(tienda_http_peticiones_total{codigo=~\"5..\",ruta!~\"/metrics|/salud|/listo\"}[1m])) / sum by (version) (rate(tienda_http_peticiones_total{ruta!~\"/metrics|/salud|/listo\"}[1m]))",
+          "expr": "(sum by (version) (rate(tienda_http_peticiones_total{codigo=~\"5..\",ruta!~\"/metrics|/salud|/listo\"}[1m])) or (0 * sum by (version) (rate(tienda_http_peticiones_total{ruta!~\"/metrics|/salud|/listo\"}[1m])))) / sum by (version) (rate(tienda_http_peticiones_total{ruta!~\"/metrics|/salud|/listo\"}[1m]))",
           "legendFormat": "{{version}}",
           "datasource": {
             "type": "prometheus",

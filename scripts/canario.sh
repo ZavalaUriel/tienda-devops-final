@@ -7,6 +7,8 @@ IMAGEN=$1
 VERSION=$2
 URL=${URL:-http://localhost:18080}
 PETICIONES=${PETICIONES:-600}
+# Tiempo de observacion de cada fase antes de decidir (segundos).
+OBSERVACION=${OBSERVACION:-0}
 # Solo para la demostracion del rollback: hace que el canario falle a proposito.
 TASA_FALLAS_CANARIO=${TASA_FALLAS_CANARIO:-0}
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -29,6 +31,7 @@ fase() {
   kubectl -n tienda rollout status deployment/tienda-estable --timeout=120s
   kubectl -n tienda get pods -L pista,version
   "$PY" "$DIR/trafico.py" "$URL" "$PETICIONES"
+  sleep "$OBSERVACION"
   "$PY" "$DIR/analizar_canario.py" || retirar_canario
 }
 
@@ -38,7 +41,8 @@ fase 5 5 50
 echo
 echo "===== Promocion: $VERSION pasa a ser la version estable (actualizacion rodante) ====="
 TASA_FALLAS=0 "$DIR/desplegar.sh" estable "$IMAGEN" "$VERSION" 9
-kubectl -n tienda delete deployment/tienda-canario --ignore-not-found
+kubectl -n tienda delete deployment/tienda-canario --ignore-not-found --wait=true
+kubectl -n tienda wait --for=delete pod -l pista=canario --timeout=120s || true
 kubectl -n tienda get pods -L pista,version
 "$PY" "$DIR/trafico.py" "$URL" 200
 echo "Lanzamiento canario de $VERSION completado."

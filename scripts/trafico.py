@@ -19,6 +19,8 @@ def una_peticion(url: str) -> tuple[str, int]:
             return respuesta.headers.get("x-version", "?"), respuesta.status
     except urllib.error.HTTPError as error:
         return error.headers.get("x-version", "?"), error.code
+    except (urllib.error.URLError, ConnectionError, TimeoutError):
+        return "sin respuesta", 599
 
 
 def main() -> None:

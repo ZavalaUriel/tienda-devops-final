@@ -42,6 +42,10 @@ spec:
             - { name: AMBIENTE, value: "${AMBIENTE}" }
             - { name: TASA_FALLAS, value: "${TASA_FALLAS}" }
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "${OTEL_ENDPOINT}" }
+          lifecycle:
+            # Da tiempo a que el Service deje de mandarle trafico antes de apagar el pod
+            preStop:
+              exec: { command: ["sleep", "5"] }
           readinessProbe:
             httpGet: { path: /listo, port: 8000 }
             periodSeconds: 3
