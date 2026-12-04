@@ -1,0 +1,11 @@
+# Cluster local de Kubernetes (kind) con los puertos de la app y del monitoreo abiertos al host.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: tienda
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - { containerPort: 30080, hostPort: 18080 } # API de la tienda
+      - { containerPort: 30090, hostPort: 19090 } # Prometheus
+      - { containerPort: 30030, hostPort: 13000 } # Grafana
+      - { containerPort: 30686, hostPort: 16686 } # Jaeger

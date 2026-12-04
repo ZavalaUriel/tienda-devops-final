@@ -1,0 +1,53 @@
+# Plantilla para las dos pistas del lanzamiento canario (estable y canario).
+# scripts/desplegar.sh la llena con envsubst: PISTA, IMAGEN, VERSION, REPLICAS, AMBIENTE, TASA_FALLAS, OTEL_ENDPOINT.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tienda-${PISTA}
+  namespace: tienda
+  labels:
+    app: tienda
+    pista: ${PISTA}
+spec:
+  replicas: ${REPLICAS}
+  selector:
+    matchLabels:
+      app: tienda
+      pista: ${PISTA}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 2
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: tienda
+        pista: ${PISTA}
+        version: "${VERSION}"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
+    spec:
+      containers:
+        - name: api
+          image: ${IMAGEN}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          env:
+            - { name: APP_VERSION, value: "${VERSION}" }
+            - { name: PISTA, value: "${PISTA}" }
+            - { name: AMBIENTE, value: "${AMBIENTE}" }
+            - { name: TASA_FALLAS, value: "${TASA_FALLAS}" }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "${OTEL_ENDPOINT}" }
+          readinessProbe:
+            httpGet: { path: /listo, port: 8000 }
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: { path: /salud, port: 8000 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { cpu: 250m, memory: 192Mi }

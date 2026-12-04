@@ -1,0 +1,222 @@
+# Integracion continua (CI) + entrega continua (CD) a staging.
+# CI: cada push y cada pull request se analiza, se prueba y se empaqueta en una imagen.
+# Entrega continua: lo que llega a main se publica en GHCR y se despliega solo en staging;
+# la imagen queda lista para liberarse a produccion cuando el equipo lo decida (release.yml).
+name: CI - Integracion y entrega continua
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGEN: ghcr.io/zavalauriel/tienda-devops-final
+  PYTHON: "3.12"
+
+jobs:
+  estatico:
+    name: Analisis estatico
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}", cache: pip }
+      - run: pip install -r requirements-dev.txt
+      - name: Ruff (estilo, errores y reglas de seguridad)
+        run: ruff check . --output-format=github
+      - name: Ruff format (formato uniforme)
+        run: ruff format --check .
+      - name: Bandit (seguridad del codigo)
+        run: bandit -c pyproject.toml -r app
+      - name: Hadolint (buenas practicas del Dockerfile)
+        uses: hadolint/hadolint-action@v3.1.0
+        with: { dockerfile: Dockerfile }
+
+  unitarias:
+    name: Pruebas unitarias
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}", cache: pip }
+      - run: pip install -r requirements-dev.txt
+      - run: pytest tests/unit -v --junitxml=reportes/unitarias.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: reporte-unitarias, path: reportes/ }
+
+  integracion:
+    name: Pruebas de integracion y cobertura
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}", cache: pip }
+      - run: pip install -r requirements-dev.txt
+      - name: Integracion (API + SQLite real) con cobertura minima de 80 %
+        run: pytest tests/unit tests/integration -v --cov --cov-report=term --cov-report=xml:reportes/cobertura.xml --junitxml=reportes/integracion.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: reporte-integracion, path: reportes/ }
+
+  regresion:
+    name: Pruebas de regresion
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}", cache: pip }
+      - run: pip install -r requirements-dev.txt
+      - run: pytest tests/regression -v
+
+  imagen:
+    name: Construir imagen Docker
+    needs: [estatico, unitarias, integracion, regresion]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "CORTO=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - name: Construir (una sola vez; la misma imagen llega a staging y produccion)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGEN }}:sha-${{ env.CORTO }}
+          build-args: COMMIT=${{ env.CORTO }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Trivy (vulnerabilidades criticas en la imagen)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGEN }}:sha-${{ env.CORTO }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - run: docker save "$IMAGEN:sha-$CORTO" | gzip > imagen.tar.gz
+      - uses: actions/upload-artifact@v4
+        with: { name: imagen, path: imagen.tar.gz, retention-days: 3 }
+
+  sistema:
+    name: Pruebas de sistema
+    needs: imagen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: imagen }
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}", cache: pip }
+      - run: pip install -r requirements-dev.txt
+      - name: Levantar el contenedor
+        run: |
+          docker load < imagen.tar.gz
+          docker run -d --name tienda -p 8000:8000 -e APP_VERSION=ci "$IMAGEN:sha-${GITHUB_SHA::7}"
+          curl --retry 10 --retry-delay 1 --retry-all-errors -fsS http://localhost:8000/salud
+      - run: pytest tests/system -v
+        env: { BASE_URL: "http://localhost:8000" }
+      - if: always()
+        run: docker logs tienda
+
+  aceptacion:
+    name: Pruebas de aceptacion (Gherkin)
+    needs: imagen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: imagen }
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}", cache: pip }
+      - run: pip install -r requirements-dev.txt
+      - name: Levantar el contenedor
+        run: |
+          docker load < imagen.tar.gz
+          docker run -d -p 8000:8000 -e APP_VERSION=ci "$IMAGEN:sha-${GITHUB_SHA::7}"
+          curl --retry 10 --retry-delay 1 --retry-all-errors -fsS http://localhost:8000/salud
+      - run: pytest tests/acceptance -v
+        env: { BASE_URL: "http://localhost:8000" }
+
+  rendimiento:
+    name: Pruebas de rendimiento (Locust)
+    needs: imagen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: imagen }
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}", cache: pip }
+      - run: pip install -r requirements-dev.txt
+      - name: Levantar el contenedor
+        run: |
+          docker load < imagen.tar.gz
+          docker run -d -p 8000:8000 -e APP_VERSION=ci "$IMAGEN:sha-${GITHUB_SHA::7}"
+          curl --retry 10 --retry-delay 1 --retry-all-errors -fsS http://localhost:8000/salud
+      - name: 50 usuarios durante 45 s (criterio - errores < 1 % y p95 < 300 ms)
+        run: |
+          mkdir -p reportes
+          locust -f tests/performance/locustfile.py --headless -u 50 -r 10 -t 45s \
+            --host http://localhost:8000 --csv reportes/locust --html reportes/locust.html --only-summary
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: reporte-rendimiento, path: reportes/ }
+
+  publicar:
+    name: Publicar imagen en GHCR
+    needs: [sistema, aceptacion, rendimiento]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: imagen }
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Subir sha-<commit> y main
+        run: |
+          docker load < imagen.tar.gz
+          docker tag "$IMAGEN:sha-${GITHUB_SHA::7}" "$IMAGEN:main"
+          docker push "$IMAGEN:sha-${GITHUB_SHA::7}"
+          docker push "$IMAGEN:main"
+
+  staging:
+    name: Desplegar en staging
+    needs: publicar
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+    concurrency: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}", cache: pip }
+      - run: pip install -r requirements-dev.txt
+      - name: Crear cluster de Kubernetes (kind) para staging
+        uses: helm/kind-action@v1
+        with: { cluster_name: tienda, config: k8s/kind-config.yml }
+      - name: Desplegar la imagen del commit
+        env: { AMBIENTE: staging, OTEL_ENDPOINT: "" }
+        run: |
+          docker pull "$IMAGEN:sha-${GITHUB_SHA::7}"
+          kind load docker-image "$IMAGEN:sha-${GITHUB_SHA::7}" --name tienda
+          scripts/desplegar.sh estable "$IMAGEN:sha-${GITHUB_SHA::7}" "sha-${GITHUB_SHA::7}" 3
+          kubectl -n tienda get pods -o wide
+      - name: Prueba de humo, sistema y aceptacion contra staging
+        env: { BASE_URL: "http://localhost:18080" }
+        run: |
+          curl --retry 10 --retry-delay 2 --retry-all-errors -fsS "$BASE_URL/salud"
+          pytest tests/system tests/acceptance -v

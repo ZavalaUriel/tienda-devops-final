@@ -1,0 +1,116 @@
+# Versionado semantico + despliegue continuo a produccion con lanzamiento canario.
+# El equipo decide CUANDO liberar (boton "Run workflow"); a partir de ahi todo es automatico:
+# se calcula la version, se etiqueta la imagen ya probada, se crea el Release y se despliega
+# en produccion por fases (10 % -> 50 % -> 100 %) con analisis de metricas y rollback automatico.
+name: Release - Versionado y despliegue canario
+
+on:
+  workflow_dispatch:
+    inputs:
+      incremento:
+        description: "Que parte de la version sube (MAJOR.MINOR.PATCH)"
+        type: choice
+        options: [patch, minor, major]
+        default: minor
+
+env:
+  IMAGEN: ghcr.io/zavalauriel/tienda-devops-final
+
+jobs:
+  version:
+    name: Versionado semantico
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    outputs:
+      nueva: ${{ steps.calculo.outputs.nueva }}
+      anterior: ${{ steps.calculo.outputs.anterior }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Calcular la siguiente version
+        id: calculo
+        run: |
+          anterior=$(git tag -l 'v*' --sort=-v:refname | head -n1)
+          IFS=. read -r mayor menor parche <<< "${anterior#v}"
+          mayor=${mayor:-0}; menor=${menor:-0}; parche=${parche:-0}
+          case "${{ inputs.incremento }}" in
+            major) mayor=$((mayor + 1)); menor=0; parche=0 ;;
+            minor) menor=$((menor + 1)); parche=0 ;;
+            patch) parche=$((parche + 1)) ;;
+          esac
+          nueva="$mayor.$menor.$parche"
+          echo "anterior=${anterior#v}" >> "$GITHUB_OUTPUT"
+          echo "nueva=$nueva" >> "$GITHUB_OUTPUT"
+          echo "Version anterior: ${anterior:-ninguna} -> nueva: v$nueva"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Etiquetar la imagen que ya paso el CI (no se vuelve a construir)
+        run: |
+          nueva=${{ steps.calculo.outputs.nueva }}
+          docker buildx imagetools inspect "$IMAGEN:sha-${GITHUB_SHA::7}" > /dev/null \
+            || { echo "::error::Este commit no tiene imagen: el CI no paso o no ha terminado"; exit 1; }
+          docker buildx imagetools create \
+            -t "$IMAGEN:$nueva" -t "$IMAGEN:${nueva%.*}" -t "$IMAGEN:latest" \
+            "$IMAGEN:sha-${GITHUB_SHA::7}"
+      - name: Crear etiqueta git y GitHub Release
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          nueva=v${{ steps.calculo.outputs.nueva }}
+          gh release create "$nueva" --target "$GITHUB_SHA" --title "$nueva" --generate-notes \
+            --notes "Imagen: \`$IMAGEN:${nueva#v}\` (commit ${GITHUB_SHA::7})"
+
+  produccion:
+    name: Despliegue canario en produccion
+    needs: version
+    runs-on: ubuntu-latest
+    environment:
+      name: produccion
+    concurrency: produccion
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install prometheus-client==0.21.1
+      - name: Cluster de produccion (kind efimero en el runner)
+        uses: helm/kind-action@v1
+        with: { cluster_name: tienda, config: k8s/kind-config.yml }
+      - name: Cargar imagenes en el cluster
+        env:
+          NUEVA: ${{ needs.version.outputs.nueva }}
+          ANTERIOR: ${{ needs.version.outputs.anterior }}
+        run: |
+          for v in $ANTERIOR $NUEVA; do
+            docker pull "$IMAGEN:$v"
+            kind load docker-image "$IMAGEN:$v" --name tienda
+          done
+      - name: Version estable actual en produccion
+        if: needs.version.outputs.anterior != ''
+        env: { OTEL_ENDPOINT: "" }
+        run: scripts/desplegar.sh estable "$IMAGEN:${{ needs.version.outputs.anterior }}" "${{ needs.version.outputs.anterior }}" 9
+      - name: Primer despliegue (no hay version anterior con la cual comparar)
+        if: needs.version.outputs.anterior == ''
+        env: { OTEL_ENDPOINT: "" }
+        run: scripts/desplegar.sh estable "$IMAGEN:${{ needs.version.outputs.nueva }}" "${{ needs.version.outputs.nueva }}" 9
+      - name: Lanzamiento canario 10 % -> 50 % -> 100 % con analisis automatico
+        if: needs.version.outputs.anterior != ''
+        env: { OTEL_ENDPOINT: "" }
+        run: scripts/canario.sh "$IMAGEN:${{ needs.version.outputs.nueva }}" "${{ needs.version.outputs.nueva }}"
+      - name: Resumen
+        if: always()
+        run: |
+          {
+            echo "## Produccion"
+            echo "- Version liberada: **v${{ needs.version.outputs.nueva }}**"
+            echo "- Version anterior: ${{ needs.version.outputs.anterior || 'ninguna' }}"
+            echo '```'
+            kubectl -n tienda get deploy,pods -L pista,version
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

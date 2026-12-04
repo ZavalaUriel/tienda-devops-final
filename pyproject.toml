@@ -1,0 +1,37 @@
+[project]
+name = "tienda-devops"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/F: errores y nombres sin usar; I: orden de imports; B: bugs comunes; UP: sintaxis moderna; S: seguridad
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S311", "S310"]
+"scripts/**" = ["S310", "S311", "S603", "S607"]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+markers = [
+  "unitaria: una funcion aislada, sin red ni base de datos",
+  "integracion: la API con su base de datos real (SQLite)",
+  "sistema: la imagen Docker corriendo, probada por HTTP desde fuera",
+  "aceptacion: escenarios de negocio escritos en Gherkin",
+  "regresion: bugs ya corregidos que no deben volver",
+]
+bdd_features_base_dir = "tests/acceptance/features"
+
+[tool.coverage.run]
+source = ["app"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 80
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]

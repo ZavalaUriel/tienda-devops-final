@@ -1,0 +1,15 @@
+# Un solo Service para las dos pistas: selecciona app=tienda, sin importar si el pod es
+# estable o canario. El porcentaje de trafico al canario sale de la proporcion de replicas.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tienda
+  namespace: tienda
+spec:
+  type: NodePort
+  selector:
+    app: tienda
+  ports:
+    - port: 80
+      targetPort: 8000
+      nodePort: 30080
