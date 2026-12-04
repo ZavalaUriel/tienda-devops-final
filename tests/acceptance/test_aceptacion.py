@@ -55,3 +55,8 @@ def al_menos(contexto, cantidad):
 def campos(contexto):
     for producto in contexto["respuesta"].json():
         assert {"nombre", "precio", "stock"} <= producto.keys()
+
+
+@when(parsers.parse('consulto el precio del producto {producto_id:d} con el cupón "{cupon}"'))
+def precio_con_cupon(api, contexto, producto_id, cupon):
+    contexto["respuesta"] = api.get(f"/productos/{producto_id}/precio", params={"cupon": cupon})

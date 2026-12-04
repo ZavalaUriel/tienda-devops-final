@@ -34,3 +34,16 @@ def test_total_redondea_a_dos_decimales():
     resultado = precios.total(99.99, 15)
     assert resultado["subtotal"] == 84.99
     assert resultado["total_con_iva"] == 98.59
+
+
+@pytest.mark.parametrize(
+    ("cupon", "esperado"),
+    [(None, 0), ("", 0), ("BIENVENIDA10", 10), (" utl20 ", 20)],
+)
+def test_descuento_de_cupon(cupon, esperado):
+    assert precios.descuento_de_cupon(cupon) == esperado
+
+
+def test_cupon_invalido():
+    with pytest.raises(ValueError, match="Cupon invalido"):
+        precios.descuento_de_cupon("GRATIS100")

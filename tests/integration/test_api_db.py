@@ -51,3 +51,15 @@ def test_metricas_cuentan_peticiones(cliente):
     assert "tienda_http_peticiones_total" in texto
     assert 'ruta="/productos"' in texto
     assert "tienda_info" in texto
+
+
+def test_precio_de_producto_con_cupon(cliente):
+    datos = cliente.get("/productos/1/precio", params={"cupon": "UTL20"}).json()
+    assert datos["producto"] == "Teclado mecanico"
+    assert datos["subtotal"] == 719.2
+    assert datos["total_con_iva"] == 834.27
+
+
+def test_precio_de_producto_cupon_invalido(cliente):
+    respuesta = cliente.get("/productos/1/precio", params={"cupon": "GRATIS100"})
+    assert respuesta.status_code == 400

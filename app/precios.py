@@ -2,6 +2,12 @@
 
 IVA = 0.16
 
+# v1.1.0: cupones de descuento
+CUPONES = {
+    "BIENVENIDA10": 10,
+    "UTL20": 20,
+}
+
 
 def calcular_precio(precio: float, descuento: float) -> float:
     if precio < 0:
@@ -13,6 +19,16 @@ def calcular_precio(precio: float, descuento: float) -> float:
 
 def calcular_iva(precio: float) -> float:
     return precio * (1 + IVA)
+
+
+def descuento_de_cupon(cupon: str | None) -> float:
+    """Porcentaje que da un cupon. Sin cupon no hay descuento."""
+    if not cupon:
+        return 0
+    codigo = cupon.strip().upper()
+    if codigo not in CUPONES:
+        raise ValueError("Cupon invalido")
+    return CUPONES[codigo]
 
 
 def total(precio: float, descuento: float) -> dict:

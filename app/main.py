@@ -114,6 +114,21 @@ def obtener_producto(producto_id: int):
     return producto
 
 
+@app.get("/productos/{producto_id}/precio")
+def precio_de_producto(producto_id: int, cupon: str | None = None):
+    """v1.1.0: precio final de un producto del catalogo, con cupon opcional."""
+    producto = obtener_producto(producto_id)
+    with tracer.start_as_current_span("aplicar_cupon") as span:
+        span.set_attribute("cupon", cupon or "")
+        try:
+            descuento = precios.descuento_de_cupon(cupon)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+    with tracer.start_as_current_span("calcular_total"):
+        resultado = precios.total(producto["precio"], descuento)
+    return {"producto": producto["nombre"], "cupon": cupon, **resultado}
+
+
 @app.post("/productos", status_code=201)
 def crear_producto(producto: ProductoNuevo):
     if any(p["nombre"] == producto.nombre for p in repositorio.listar()):
