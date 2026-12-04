@@ -27,12 +27,15 @@ def main() -> None:
     url, total = sys.argv[1].rstrip("/"), int(sys.argv[2])
     with ThreadPoolExecutor(max_workers=10) as hilos:
         resultados = list(hilos.map(lambda _: una_peticion(url), range(total)))
-    por_version = Counter(version for version, _ in resultados)
-    errores = sum(1 for _, codigo in resultados if codigo >= 500)
+    por_version = Counter(version for version, codigo in resultados if codigo != 599)
+    sin_respuesta = sum(1 for _, codigo in resultados if codigo == 599)
+    errores = sum(1 for _, codigo in resultados if 500 <= codigo < 599)
     print(f"Trafico enviado: {total} peticiones a {url}")
     for version, cantidad in sorted(por_version.items()):
         print(f"  version {version:<10} {cantidad:>5} peticiones  ({cantidad / total:6.1%})")
     print(f"  errores 5xx        {errores:>5}")
+    if sin_respuesta:
+        print(f"  sin respuesta      {sin_respuesta:>5}  (pod apagandose)")
 
 
 if __name__ == "__main__":
