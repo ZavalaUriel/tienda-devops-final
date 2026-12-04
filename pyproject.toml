@@ -17,6 +17,7 @@ ignore = ["B008"]
 
 [tool.pytest.ini_options]
 addopts = "-ra"
+pythonpath = ["."]
 markers = [
   "unitaria: una funcion aislada, sin red ni base de datos",
   "integracion: la API con su base de datos real (SQLite)",
